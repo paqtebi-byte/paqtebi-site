@@ -70,7 +70,7 @@ const NAV_CONFIG: { tab: Tab; icon: any; label: string; badge?: string }[] = [
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout }) => {
   const navigate = useNavigate();
-  const { adminArticles: articles, refreshLocalOnly, addArticle, updateArticle, removeArticle } = useArticlesContext();
+  const { adminArticles: articles, articleRevision, refreshLocalOnly, addArticle, updateArticle, removeArticle } = useArticlesContext();
   const { breakingNews, addTickerItem, removeTickerItem } = useBreakingNews();
   const { comments, removeComment, refreshComments } = useComments();
   const { addToast } = useToast();
@@ -96,6 +96,48 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout }) => {
   const [adInquiries, setAdInquiries] = useState<AdInquiry[]>([]);
   const [analyticsCounts, setAnalyticsCounts] = useState<Pick<AnalyticsData, 'totalArticles' | 'totalViews'> | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [articlePage, setArticlePage] = useState(1);
+  const [articleRows, setArticleRows] = useState<Article[]>([]);
+  const [articleCount, setArticleCount] = useState(0);
+  const [articlesLoading, setArticlesLoading] = useState(true);
+  const [articlesError, setArticlesError] = useState('');
+  const [articleRetry, setArticleRetry] = useState(0);
+  const ARTICLE_PAGE_SIZE = 20;
+  const articlePageCount = Math.max(1, Math.ceil(articleCount / ARTICLE_PAGE_SIZE));
+
+  useEffect(() => {
+    if (!['ARTICLES', 'VIDEO_REPORTS', 'PODCASTS', 'INTERESTING', 'LIVE'].includes(activeTab)) return;
+    let cancelled = false;
+    setArticlesLoading(true);
+    setArticlesError('');
+    const timer = window.setTimeout(async () => {
+      try {
+        const category = activeTab === 'VIDEO_REPORTS' ? 'ვიდეო რეპორტაჟები'
+          : activeTab === 'PODCASTS' ? 'პოდკასტები'
+          : activeTab === 'INTERESTING' ? 'საინტერესო' : undefined;
+        const result = await apiService.fetchAdminArticles({
+          page: articlePage,
+          pageSize: ARTICLE_PAGE_SIZE,
+          contentType: activeTab === 'ARTICLES' ? 'article' : activeTab === 'LIVE' ? 'live' : 'video',
+          category,
+          search: searchTerm,
+        });
+        if (cancelled) return;
+        const lastPage = Math.max(1, Math.ceil(result.count / ARTICLE_PAGE_SIZE));
+        if (articlePage > lastPage) {
+          setArticlePage(lastPage);
+          return;
+        }
+        setArticleRows(result.data);
+        setArticleCount(result.count);
+      } catch (error) {
+        if (!cancelled) setArticlesError('სტატიების ჩატვირთვა ვერ მოხერხდა');
+      } finally {
+        if (!cancelled) setArticlesLoading(false);
+      }
+    }, searchTerm.trim() ? 300 : 0);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [activeTab, articlePage, searchTerm, articleRevision, articleRetry]);
 
   const [adsLoaded, setAdsLoaded] = useState(false);
 
@@ -259,6 +301,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout }) => {
   };
 
   const switchTab = (tab: Tab) => {
+    setArticlePage(1);
     setActiveTab(tab);
     setIsMobileMenuOpen(false);
     if (tab === 'POLLS') setPolls(getPolls());
@@ -318,19 +361,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout }) => {
     // Fetch the full article so the editor is pre-filled with the existing content.
     try {
       const fullArticle = await apiService.fetchArticleById(article.id);
-      const editableArticle = fullArticle ?? article;
+      if (!fullArticle) throw new Error('Article is no longer available');
+      const editableArticle = fullArticle;
       setCurrentArticle({
         ...editableArticle,
         _originalId: article.id,
         _originalSummary: editableArticle.summary || '',
       } as any);
     } catch {
-      // Fall back to the partial article if fetch fails
-      setCurrentArticle({
-        ...article,
-        _originalId: article.id,
-        _originalSummary: article.summary || '',
-      } as any);
+      addToast('სტატიის ჩატვირთვა ვერ მოხერხდა. სცადეთ ხელახლა.', 'error');
+      return;
     }
 
     setIsEditing(true);
@@ -592,21 +632,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout }) => {
   };
 
   const activeContentType = getContentTypeForTab(activeTab);
-  const filteredArticles = articles.filter((a) => {
-    const articleContentType = a.contentType || 'article';
-    let matchesType = false;
-    if (activeTab === 'ARTICLES') matchesType = articleContentType === 'article';
-    else if (activeTab === 'LIVE') matchesType = articleContentType === 'live';
-    else if (activeTab === 'VIDEO_REPORTS') matchesType = articleContentType === 'video' && a.category === 'ვიდეო რეპორტაჟები';
-    else if (activeTab === 'PODCASTS') matchesType = articleContentType === 'video' && a.category === 'პოდკასტები';
-    else if (activeTab === 'INTERESTING') matchesType = articleContentType === 'video' && a.category === 'საინტერესო';
-    else matchesType = !isContentTab(activeTab);
-    
-    const matchesSearch =
-      a.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      a.category.toLowerCase().includes(searchTerm.toLowerCase());
-    return matchesType && matchesSearch;
-  });
+  const filteredArticles = articleRows;
 
   const currentLayout = currentArticle.layout || 'standard';
   const currentContentType = currentArticle.contentType || 'article';
@@ -778,7 +804,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout }) => {
                 type="text"
                 placeholder="ძებნა..."
                 value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
+                onChange={(e) => { setSearchTerm(e.target.value); setArticlePage(1); }}
                 className="bg-transparent outline-none text-gray-700 w-48 text-sm"
                 style={{ fontFamily: 'Noto Sans Georgian, sans-serif' }}
               />
@@ -1233,7 +1259,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout }) => {
                 <div className="bg-white rounded-2xl overflow-hidden" style={{ border: '1px solid #e5e7eb' }}>
                   <div className="flex items-center justify-between px-6 py-4" style={{ borderBottom: '1px solid #f3f4f6' }}>
                     <div>
-                      <h3 className="font-bold text-gray-800">{contentViewTitle} <span className="text-gray-400 font-normal text-sm ml-1">({filteredArticles.length})</span></h3>
+                      <h3 className="font-bold text-gray-800">{contentViewTitle} <span className="text-gray-400 font-normal text-sm ml-1">({articleCount})</span></h3>
                       <p className="text-xs text-gray-400 mt-1">{contentViewDescription}</p>
                     </div>
                     <button onClick={() => handleCreateNew()} className="btn-primary text-sm">
@@ -1254,7 +1280,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout }) => {
                         </tr>
                       </thead>
                       <tbody>
-                        {filteredArticles.map((article) => (
+                        {!articlesLoading && !articlesError && filteredArticles.map((article) => (
                           <tr key={article.id} className="group">
                             <td>
                               <span className={`badge ${article.layout === 'hero' ? 'badge-hero' : article.layout === 'sidebar' ? 'badge-sidebar' : 'badge-feed'}`}>
@@ -1276,18 +1302,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout }) => {
                               <span className="text-sm text-gray-400">{formatDayMonthYear(article.date)}</span>
                             </td>
                             <td>
-                              <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                                <button onClick={() => handleEdit(article)} className="p-2 text-blue-500 hover:bg-blue-50 rounded-lg transition-colors">
+                              <div className="flex items-center justify-end gap-1">
+                                <a href={`/article/${article.id}`} target="_blank" rel="noopener noreferrer" aria-label="სტატიის ნახვა" title="ნახვა" className="p-2 text-gray-500 hover:bg-gray-50 rounded-lg transition-colors">
+                                  <Eye size={15} />
+                                </a>
+                                <button onClick={() => handleEdit(article)} aria-label="სტატიის რედაქტირება" title="რედაქტირება" className="p-2 text-blue-500 hover:bg-blue-50 rounded-lg transition-colors">
                                   <Edit2 size={15} />
                                 </button>
-                                <button onClick={() => handleDelete(article.id)} className="p-2 text-red-500 hover:bg-red-50 rounded-lg transition-colors">
+                                <button onClick={() => handleDelete(article.id)} aria-label="სტატიის წაშლა" title="წაშლა" className="p-2 text-red-500 hover:bg-red-50 rounded-lg transition-colors">
                                   <Trash2 size={15} />
                                 </button>
                               </div>
                             </td>
                           </tr>
                         ))}
-                        {filteredArticles.length === 0 && (
+                        {articlesLoading && <tr><td colSpan={6} className="py-16 text-center text-gray-400" role="status">იტვირთება...</td></tr>}
+                        {!articlesLoading && articlesError && <tr><td colSpan={6} className="py-16 text-center text-red-600" role="alert">
+                          {articlesError}
+                          <button onClick={() => setArticleRetry(value => value + 1)} className="btn-secondary ml-3">ხელახლა ცდა</button>
+                        </td></tr>}
+                        {!articlesLoading && !articlesError && filteredArticles.length === 0 && (
                           <tr>
                             <td colSpan={6} className="py-16 text-center text-gray-400">
                               <FileText size={36} className="mx-auto mb-3 text-gray-200" />
@@ -1298,6 +1332,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout }) => {
                       </tbody>
                     </table>
                   </div>
+                  <nav aria-label="სტატიების გვერდები" className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-100 px-6 py-4">
+                    <span className="text-sm text-gray-500" aria-live="polite">
+                      გვერდი {articlePage} / {articlePageCount} · სულ {articleCount}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button className="btn-secondary disabled:opacity-40" disabled={articlesLoading || articlePage === 1} onClick={() => setArticlePage(1)}>პირველი</button>
+                      <button className="btn-secondary disabled:opacity-40" disabled={articlesLoading || articlePage === 1} onClick={() => setArticlePage(page => page - 1)}>წინა</button>
+                      {Array.from({ length: Math.min(5, articlePageCount) }, (_, index) => {
+                        const page = Math.max(1, Math.min(articlePage - 2, articlePageCount - 4)) + index;
+                        return <button key={page} aria-label={`გვერდი ${page}`} aria-current={page === articlePage ? 'page' : undefined}
+                          className={page === articlePage ? 'btn-primary' : 'btn-secondary'} disabled={articlesLoading}
+                          onClick={() => setArticlePage(page)}>{page}</button>;
+                      })}
+                      <button className="btn-secondary disabled:opacity-40" disabled={articlesLoading || articlePage >= articlePageCount} onClick={() => setArticlePage(page => page + 1)}>შემდეგი</button>
+                      <button className="btn-secondary disabled:opacity-40" disabled={articlesLoading || articlePage >= articlePageCount} onClick={() => setArticlePage(articlePageCount)}>ბოლო</button>
+                    </div>
+                  </nav>
                 </div>
               </div>
             )

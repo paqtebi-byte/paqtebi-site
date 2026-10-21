@@ -6,6 +6,14 @@ import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 import { isRecord, readLocalStorageJson } from "../utils/safeStorage";
 import { createAnalyticsCache, MAX_ANALYTICS_ARTICLE_IDS } from "../utils/analyticsCache.js";
 
+export interface AdminArticleQuery {
+  page: number;
+  pageSize: number;
+  contentType: NonNullable<Article["contentType"]>;
+  category?: string;
+  search?: string;
+}
+
 /**
  * Service class for handling all API/database operations with Supabase
  */
@@ -351,6 +359,41 @@ class RemoteApiService {
 
   private getLocalAdInquiries(): AdInquiry[] {
     return readLocalStorageJson(this.AD_INQUIRIES_STORAGE_KEY, [], Array.isArray);
+  }
+
+  async fetchAdminArticles({ page, pageSize, contentType, category, search = "" }: AdminArticleQuery): Promise<{ data: Article[]; count: number }> {
+    const term = search.trim();
+    const start = (Math.max(1, page) - 1) * pageSize;
+    if (DATABASE_CONFIG.USE_LOCAL_STORAGE) {
+      const rows = readLocalStorageJson<Article[]>(this.LOCAL_STORAGE_KEY, [], Array.isArray)
+        .filter((article: Article & { is_archived?: boolean }) => !article.is_archived
+          && (article.contentType || "article") === contentType
+          && (!category || article.category === category)
+          && (!term || article.title.toLowerCase().includes(term.toLowerCase())
+            || article.category.toLowerCase().includes(term.toLowerCase())));
+      return { data: rows.slice(start, start + pageSize), count: rows.length };
+    }
+
+    let query = this.supabase!
+      .from(DATABASE_CONFIG.TABLES.ARTICLES)
+      .select("id, title, summary, author, category, category_slug, date, layout, imageUrl, content_type, video_url, video_provider, video_id, video_thumbnail_url, video_duration, is_live, live_status, scheduled_at, created_at, is_archived, slug", { count: "exact" })
+      .eq("is_archived", false);
+    query = contentType === "article"
+      ? query.or("content_type.eq.article,content_type.is.null")
+      : query.eq("content_type", contentType);
+    if (category) query = query.eq("category", category);
+    if (term) {
+      // Quote the PostgREST value so punctuation cannot introduce extra filters.
+      const pattern = `%${term.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_")}%`
+        .replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+      query = query.or(`title.ilike."${pattern}",category.ilike."${pattern}"`);
+    }
+    const { data, count, error } = await query
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(start, start + pageSize - 1);
+    if (error) throw new Error(`Could not load admin articles: ${error.message}`);
+    return { data: (data || []).map(row => this.mapArticleFromDb(row)), count: count ?? 0 };
   }
 
   /**

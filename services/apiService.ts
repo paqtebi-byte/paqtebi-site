@@ -1,4 +1,5 @@
 import RemoteApiService from "./remoteApiService";
+import type { AdminArticleQuery } from "./remoteApiService";
 import { AdInquiry, AdPlacement, Article, Comment, BreakingNewsItem, User, AnalyticsData } from "../types";
 
 /**
@@ -7,6 +8,10 @@ import { AdInquiry, AdPlacement, Article, Comment, BreakingNewsItem, User, Analy
  * to maintain compatibility with existing code
  */
 class ApiService {
+  async fetchAdminArticles(query: AdminArticleQuery): Promise<{ data: Article[]; count: number }> {
+    return RemoteApiService.fetchAdminArticles(query);
+  }
+
   private articleCache = new Map<string, { data: Article[]; count: number; timestamp: number }>();
   private articleRequests = new Map<string, Promise<{ data: Article[]; count: number }>>();
   private articleCacheGeneration = 0;
