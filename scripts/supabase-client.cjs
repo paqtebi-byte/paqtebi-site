@@ -16,8 +16,12 @@ try {
   throw new Error('SUPABASE_URL must be a valid HTTPS URL.');
 }
 
-if (parsedUrl.protocol !== 'https:' || !parsedUrl.hostname.endsWith('.supabase.co')) {
-  throw new Error('SUPABASE_URL must point to an HTTPS supabase.co project URL.');
+const SELF_HOSTED_SUPABASE_HOSTNAME = 'api.paqtebi.ge';
+const isAllowedHost =
+  parsedUrl.hostname.endsWith('.supabase.co') || parsedUrl.hostname === SELF_HOSTED_SUPABASE_HOSTNAME;
+
+if (parsedUrl.protocol !== 'https:' || !isAllowedHost) {
+  throw new Error('SUPABASE_URL must point to an HTTPS supabase.co project URL or https://api.paqtebi.ge.');
 }
 
 module.exports = createClient(supabaseUrl, supabaseAnonKey, {

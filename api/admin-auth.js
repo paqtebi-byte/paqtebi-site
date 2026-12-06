@@ -5,12 +5,14 @@ import {
   setAdminSessionCookie,
 } from "../server/adminSession.js";
 import { fetchWithTimeout } from "./_fetchWithTimeout.js";
+import { getSupabaseEnv } from "./_supabaseEnv.js";
 
 const ADMIN_ROLES = new Set(["owner", "admin"]);
 
 function getConfig() {
-  const supabaseUrl = process.env.VITE_SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+  const supabaseEnv = getSupabaseEnv();
+  const supabaseUrl = supabaseEnv.url;
+  const serviceKey = supabaseEnv.serviceKey || supabaseEnv.anonKey;
   const adminSecret = process.env.ADMIN_SECRET_CODE;
   const sessionSecret = process.env.ADMIN_SESSION_SECRET || adminSecret;
 

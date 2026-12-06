@@ -1,4 +1,5 @@
 import { fetchWithTimeout } from "./_fetchWithTimeout.js";
+import { getSupabaseEnv } from "./_supabaseEnv.js";
 
 function json(response, status, body) {
   response.statusCode = status;
@@ -19,9 +20,10 @@ async function readBody(request) {
 }
 
 function getConfig() {
-  const supabaseUrl = process.env.VITE_SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
-  const anonKey = process.env.VITE_SUPABASE_ANON_KEY;
+  const supabaseEnv = getSupabaseEnv();
+  const supabaseUrl = supabaseEnv.url;
+  const serviceKey = supabaseEnv.serviceKey || supabaseEnv.anonKey;
+  const anonKey = supabaseEnv.anonKey;
   return { supabaseUrl, serviceKey, anonKey };
 }
 

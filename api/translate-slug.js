@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { getSupabaseEnv } from "./_supabaseEnv.js";
 
 const MODEL = process.env.GEMINI_MODEL || "gemini-3.6-flash";
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -38,8 +39,9 @@ function sanitiseSlug(raw) {
 /** Persist the generated slug to the articles table (best-effort). */
 async function persistSlug(articleId, slug) {
   try {
-    const supabaseUrl = process.env.VITE_SUPABASE_URL;
-    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+    const supabaseEnv = getSupabaseEnv();
+    const supabaseUrl = supabaseEnv.url;
+    const serviceKey = supabaseEnv.serviceKey || supabaseEnv.anonKey;
     if (!supabaseUrl || !serviceKey || !articleId) return;
     await fetch(`${supabaseUrl}/rest/v1/articles?id=eq.${encodeURIComponent(articleId)}`, {
       method: "PATCH",
