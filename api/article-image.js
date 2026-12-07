@@ -1,8 +1,10 @@
 import { fetchWithTimeout } from "./_fetchWithTimeout.js";
+import { getSupabaseEnv } from "./_supabaseEnv.js";
 
 async function fetchArticle(id) {
-  const supabaseUrl = process.env.VITE_SUPABASE_URL;
-  const supabaseAnonKey = process.env.VITE_SUPABASE_ANON_KEY;
+  const supabaseEnv = getSupabaseEnv();
+  const supabaseUrl = supabaseEnv.url;
+  const supabaseAnonKey = supabaseEnv.anonKey;
 
   if (!supabaseUrl || !supabaseAnonKey || !id) return null;
 
