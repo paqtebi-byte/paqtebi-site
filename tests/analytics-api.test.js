@@ -227,18 +227,70 @@ test("article counts expire after 30 seconds and failures are retried instead of
   assert.equal(JSON.parse((await get("/api/analytics?articleIds=failure-article")).body).viewCounts["failure-article"], 7);
 });
 
-test("Most Read scans share a cached result without changing historical rankings", async () => {
-  let calls = 0;
-  globalThis.fetch = async () => {
-    calls++;
+test("Most Read uses exactly one RPC request and maps the counts", async () => {
+  const calls = [];
+  globalThis.fetch = async (url, options = {}) => {
+    calls.push({ url: String(url), method: options.method });
+    return jsonResponse([
+      { article_id: "popular", views: 2544 },
+      { article_id: "other", views: "3" },
+      { article_id: "zero", views: 0 },
+      { article_id: "", views: 5 },
+    ]);
+  };
+  const result = await get("/api/analytics?scope=articleCounts");
+  assert.equal(result.statusCode, 200);
+  assert.deepEqual(JSON.parse(result.body).viewCounts, { popular: 2544, other: 3 });
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].url, /\/rest\/v1\/rpc\/get_article_view_counts/);
+  assert.equal(calls[0].method, "POST");
+});
+
+test("Most Read falls back to the paged scan when the RPC is not deployed", async () => {
+  const originalWarn = console.warn;
+  const warnings = [];
+  console.warn = (...args) => warnings.push(args.join(" "));
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    if (String(url).includes("/rpc/get_article_view_counts")) {
+      return jsonResponse({ code: "PGRST202", message: "Could not find the function" }, 404);
+    }
     return jsonResponse([
       { article_id: "popular" }, { article_id: "popular" },
       { article_id: "other" },
     ]);
   };
+  try {
+    const result = await get("/api/analytics?scope=articleCounts");
+    assert.equal(result.statusCode, 200);
+    assert.deepEqual(JSON.parse(result.body).viewCounts, { popular: 2, other: 1 });
+  } finally {
+    console.warn = originalWarn;
+  }
+  assert.equal(calls.length, 2);
+  assert.match(calls[1], /comments\?select=id,article_id,text/);
+  assert.equal(warnings.length, 1);
+  assert.doesNotMatch(warnings[0], /service-key/);
+});
+
+test("concurrent Most Read calls share one cached RPC result", async () => {
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    return jsonResponse([{ article_id: "popular", views: 2 }, { article_id: "other", views: 1 }]);
+  };
   const results = await Promise.all(Array.from({ length: 4 }, () => get("/api/analytics?scope=articleCounts")));
   results.forEach((result) => assert.deepEqual(JSON.parse(result.body).viewCounts, { popular: 2, other: 1 }));
   assert.equal(calls, 1);
+});
+
+test("the view-count migration restricts the RPC to service_role and is not SECURITY DEFINER", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const sql = await readFile(new URL("../supabase/migrations/20261219000000_article_view_counts_rpc.sql", import.meta.url), "utf8");
+  assert.match(sql, /REVOKE ALL ON FUNCTION public\.get_article_view_counts\(\) FROM anon, authenticated;/);
+  assert.match(sql, /GRANT EXECUTE ON FUNCTION public\.get_article_view_counts\(\) TO service_role;/);
+  assert.doesNotMatch(sql, /SECURITY DEFINER/i);
 });
 
 test("a tracked view invalidates article counts and Most Read snapshots", async () => {
@@ -248,10 +300,13 @@ test("a tracked view invalidates article counts and Most Read snapshots", async 
     const path = String(url);
     if (path.includes("/articles?")) return jsonResponse([{ id: "mutation-article" }]);
     if (path.includes("select=id&author=")) return jsonResponse([]);
+    if (path.includes("/rpc/get_article_view_counts")) {
+      readCalls++;
+      return jsonResponse([{ article_id: "mutation-article", views: count }]);
+    }
     if (options.method === "POST") { count++; return jsonResponse([{ id: "new-view" }]); }
     readCalls++;
-    if (path.includes("article_id=eq.")) return jsonResponse([], 206, { "content-range": `0-0/${count}` });
-    return jsonResponse(Array.from({ length: count }, () => ({ article_id: "mutation-article" })));
+    return jsonResponse([], 206, { "content-range": `0-0/${count}` });
   };
   await get("/api/analytics?articleIds=mutation-article");
   await get("/api/analytics?scope=articleCounts");

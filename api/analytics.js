@@ -228,7 +228,28 @@ async function getArticleViewCounts(articleIds = []) {
   }
 
   // No specific IDs — return counts for ALL articles.
-  // Use a small paged scan but limit to a reasonable max to cap egress.
+  // Preferred: one RPC that counts inside Postgres.
+  try {
+    const { data } = await supabaseRequest("rpc/get_article_view_counts", {
+      method: "POST",
+      body: "{}",
+    });
+    if (!Array.isArray(data)) throw new Error("Unexpected RPC response");
+    const counts = {};
+    for (const row of data) {
+      const articleId = row?.article_id ? String(row.article_id) : "";
+      const views = Number(row?.views);
+      if (!articleId || !Number.isFinite(views) || views <= 0) continue;
+      counts[articleId] = views;
+    }
+    return counts;
+  } catch (error) {
+    console.warn(
+      `get_article_view_counts RPC failed, falling back to paged scan: ${error instanceof Error ? error.message : "unknown error"}`,
+    );
+  }
+
+  // Fallback: small paged scan, limited to a reasonable max to cap egress.
   const requestedIdSet = new Set(requestedIds);
   let allData = [];
   const limit = 1000;
